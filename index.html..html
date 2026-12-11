@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Сапсан — симулятор кабины</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:#08111c; color:#f4f7fb; font:16px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; overflow:hidden; }
+  #scene { position:fixed; inset:0; }
+  #hud { position:fixed; inset:0; pointer-events:none; display:flex; flex-direction:column; justify-content:space-between; padding: max(12px,env(safe-area-inset-top)) 12px max(14px,env(safe-area-inset-bottom)); }
+  .top { display:flex; justify-content:space-between; gap:8px; align-items:flex-start; }
+  .panel { background:rgba(5,12,22,.82); border:1px solid rgba(180,210,240,.2); border-radius:14px; padding:10px 12px; backdrop-filter:blur(8px); }
+  .brand { font-weight:800; letter-spacing:.04em; font-size:15px; }
+  .sub { color:#9fb3c9; font-size:12px; margin-top:3px; }
+  #speed { font-size:28px; font-weight:800; font-variant-numeric:tabular-nums; }
+  .unit { font-size:11px; color:#a9bdd1; }
+  .bottom { display:grid; gap:9px; pointer-events:auto; }
+  .dash { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  .readout { font-size:13px; color:#c7d7e8; }
+  .buttons { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; }
+  button, select { border:1px solid rgba(180,210,240,.25); background:#17283b; color:white; border-radius:12px; min-height:48px; padding:9px 7px; font-size:14px; font-weight:650; touch-action:manipulation; }
+  button:active { transform:scale(.97); background:#24415e; }
+  button.primary { background:#1264a3; border-color:#368ac8; }
+  button.warn { background:#69431a; border-color:#b98232; }
+  select { min-height:40px; width:100%; }
+  .wide { grid-column:span 2; }
+  #pantograph { height:30px; width:90px; display:block; }
+  .note { font-size:11px; color:#9fb3c9; text-align:center; }
+  @media (min-width:700px) { .bottom { max-width:620px; margin:0 auto; width:100%; } #hud { padding:18px; } }
+</style>
+</head>
+<body>
+<div id="scene"></div>
+<div id="hud">
+  <div class="top">
+    <div class="panel"><div class="brand">🚄 САПСАН</div><div class="sub">Симулятор кабины · учебный режим</div></div>
+    <div class="panel" style="text-align:right"><div id="speed">0</div><div class="unit">км/ч</div></div>
+  </div>
+  <div class="bottom">
+    <div class="panel">
+      <div class="dash">
+        <div><div class="brand" style="font-size:13px">МАРШРУТ</div><div class="readout">Москва → Санкт-Петербург</div></div>
+        <div style="text-align:right"><div class="unit">ПАНТОГРАФ</div><svg id="pantograph" viewBox="0 0 100 34" aria-label="Индикатор пантографа"><path d="M8 29 H92 M50 29 L35 9 L65 9 L50 29 M35 9 L28 4 M65 9 L72 4" fill="none" stroke="#f4c56a" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+      </div>
+      <div class="readout" id="status">Готов к отправлению · пантограф опущен</div>
+    </div>
+    <div class="panel">
+      <div class="unit" style="margin-bottom:7px">ВЫБОР МАРШРУТА</div>
+      <select id="route">
+        <option value="msk">Москва — Санкт-Петербург</option>
+        <option value="spb">Санкт-Петербург — Москва</option>
+      </select>
+    </div>
+    <div class="buttons">
+      <button class="primary" id="up">＋ Газ</button>
+      <button id="down">－ Тормоз</button>
+      <button class="warn" id="pant">Пантограф</button>
+      <button id="rock">Покачать</button>
+      <button class="wide" id="stop">Экстренное торможение</button>
+      <button class="wide" id="horn">Гудок 🔊</button>
+    </div>
+    <div class="note">Управление условное, не является точной копией реального оборудования Сапсана.</div>
+  </div>
+</div>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+
+const root = document.getElementById('scene');
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x9ac4df);
+scene.fog = new THREE.Fog(0x9ac4df, 35, 180);
+const camera = new THREE.PerspectiveCamera(72, innerWidth/innerHeight, .1, 350);
+camera.position.set(0, 2.45, 4.7);
+camera.lookAt(0, 2.1, -22);
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.7));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+root.appendChild(renderer.domElement);
+scene.add(new THREE.HemisphereLight(0xe5f5ff,0x59634b,2.0));
+const sun = new THREE.DirectionalLight(0xffffff,2.1); sun.position.set(-15,25,10); sun.castShadow=true; scene.add(sun);
+
+const mat=(color,roughness=.8)=>new THREE.MeshStandardMaterial({color,roughness});
+const dark=mat(0x17232e), trim=mat(0x303e4b), glass=new THREE.MeshStandardMaterial({color:0x142d40,roughness:.18,metalness:.25}), railmat=mat(0x7d858b,.45), sleeper=mat(0x454b50), green=mat(0x527b48), treeMat=mat(0x315b3b), white=mat(0xe8edf0), red=mat(0xb72d35);
+function cube(w,h,d,material,x,y,z, parent=scene){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),material);m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;parent.add(m);return m;}
+function cylinder(r1,r2,h,material,x,y,z, parent=scene){const m=new THREE.Mesh(new THREE.CylinderGeometry(r1,r2,h,8),material);m.position.set(x,y,z);m.castShadow=true;parent.add(m);return m;}
+
+// Ground and long railway
+cube(260,.2,300,mat(0x617b50),0,-.55,-100);
+for(let z=18;z>-250;z-=2.2){ cube(3.2,.13,.42,sleeper,0,-.18,z); }
+for(const x of [-.85,.85]) { cube(.16,.18,280,railmat,x,-.02,-115); }
+// Track ballast
+cube(3.5,.18,280,mat(0x777b79),0,-.27,-115);
+
+// Repeating countryside, trees and small buildings
+const scenery=[];
+for(let z=10;z>-240;z-=10){
+  for(const side of [-1,1]){
+    const x=side*(8+Math.random()*18);
+    const trunk=cylinder(.18,.25,1.7,mat(0x60452e),x,.35,z);
+    const crown=new THREE.Mesh(new THREE.ConeGeometry(1.25,3.3,7),treeMat); crown.position.set(x,2.7,z); crown.castShadow=true; scene.add(crown);
+    scenery.push(trunk,crown);
+    if(Math.random()>.62){const b=cube(2.5,1.5,2,mat(0xb8b3a0),side*(15+Math.random()*12),.35,z-4); scenery.push(b);}
+  }
+}
+
+// Interior dashboard, cab side walls, window frame and windshield
+cube(13,.45,1.0,dark,0,1.05,3.9);
+cube(.35,4,1.0,trim,-6.2,2.8,1.0); cube(.35,4,1.0,trim,6.2,2.8,1.0);
+cube(12,.28,.35,trim,0,4.7,1.0);
+cube(12,.18,.35,trim,0,.8,1.0);
+cube(12,.22,.35,trim,0,2.55,1.0);
+cube(.16,3.9,.25,trim,-4.1,2.75,1.0); cube(.16,3.9,.25,trim,4.1,2.75,1.0);
+cube(12,.18,.3,trim,0,4.7,1.0);
+cube(12,.14,.3,trim,0,.82,1.0);
+// Dashboard controls and instrument panels
+cube(10,.65,1.5,dark,0,1.05,2.5);
+for(let x=-3.8;x<=3.81;x+=1.9){
+  const screen=cube(1.35,.72,.08,mat(0x102e36),x,1.75,2.0);
+  const glow=new THREE.Mesh(new THREE.PlaneGeometry(1.12,.48),new THREE.MeshBasicMaterial({color:0x38b9ad})); glow.position.set(x,1.76,1.94); scene.add(glow);
+}
+for(let x=-4;x<=4;x+=.5){ cylinder(.055,.055,.12,mat(x%1===0?0xd4a64d:0x8eabbc),x,1.45,1.72); }
+// Steering/driver console edge
+cube(11,.12,.25,trim,0,2.15,1.7);
+
+// A stylized Sapsan nose visible ahead on track, for a sense of motion
+const train = new THREE.Group(); scene.add(train);
+const body = new THREE.Mesh(new THREE.BoxGeometry(2.45,2.5,12),white); body.position.set(0,1.1,-28); body.castShadow=true; train.add(body);
+const nose = new THREE.Mesh(new THREE.ConeGeometry(1.2,5,16),white); nose.rotation.x=-Math.PI/2; nose.position.set(0,1.0,-36); train.add(nose);
+const stripe = new THREE.Mesh(new THREE.BoxGeometry(2.48,.24,10),red); stripe.position.set(0,.35,-29); train.add(stripe);
+const wind = new THREE.Mesh(new THREE.BoxGeometry(1.9,.8,.08),glass); wind.position.set(0,1.65,-22); train.add(wind);
+
+// Small animated pantograph indicator model on dashboard
+const pantGroup=new THREE.Group(); scene.add(pantGroup);
+const pmat=mat(0xe3b44f,.45);
+function bar(a,b,r=.045){const v=new THREE.Vector3().subVectors(b,a);const m=new THREE.Mesh(new THREE.CylinderGeometry(r,r,v.length(),8),pmat);m.position.copy(a).add(b).multiplyScalar(.5);m.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),v.normalize());pantGroup.add(m);}
+const p0=new THREE.Vector3(0,2.25,2.25), p1=new THREE.Vector3(-.35,2.8,2.25), p2=new THREE.Vector3(.35,2.8,2.25), p3=new THREE.Vector3(0,2.25,2.25);
+bar(p0,p1);bar(p1,p2);bar(p2,p3);bar(new THREE.Vector3(-.5,2.82,2.25),new THREE.Vector3(.5,2.82,2.25),.035);
+pantGroup.visible=false;
+
+let speed=0, target=0, pant=false, rocking=0, route='msk', distance=0;
+const speedEl=document.getElementById('speed'), statusEl=document.getElementById('status');
+function updateUI(){speedEl.textContent=Math.round(speed);document.getElementById('pant').textContent=pant?'Опустить пант.':'Поднять пант.';statusEl.textContent=(speed<1?'Стоим': 'В пути')+' · '+(pant?'пантограф поднят':'пантограф опущен');}
+document.getElementById('up').onclick=()=>target=Math.min(250,target+15);
+document.getElementById('down').onclick=()=>target=Math.max(0,target-25);
+document.getElementById('stop').onclick=()=>target=0;
+document.getElementById('pant').onclick=()=>{pant=!pant;pantGroup.visible=pant;updateUI();};
+document.getElementById('rock').onclick=()=>{rocking=1.6;};
+document.getElementById('route').onchange=e=>{route=e.target.value;distance=0;};
+document.getElementById('horn').onclick=()=>{try{const ctx=new (window.AudioContext||window.webkitAudioContext)();const o=ctx.createOscillator(),g=ctx.createGain();o.type='sawtooth';o.frequency.value=route==='msk'?390:430;g.gain.value=.08;o.connect(g);g.connect(ctx.destination);o.start();o.stop(ctx.currentTime+.45);}catch(e){}};
+
+let last=performance.now();
+function animate(now){
+  requestAnimationFrame(animate);
+  const dt=Math.min((now-last)/1000,.05);last=now;
+  const accel=target>speed?10:18; speed += Math.sign(target-speed)*Math.min(Math.abs(target-speed),accel*dt);
+  if(Math.abs(target-speed)<.1)speed=target;
+  distance += speed*dt*.035;
+  // Simulated forward movement: scenery and track scroll toward the cab
+  const shift=(distance%10);
+  for(const obj of scenery){obj.position.z += speed*dt*.12;if(obj.position.z>12)obj.position.z-=250;}
+  // slight vibration and pantograph sway
+  const vib=Math.sin(now*.018)*Math.min(speed/250,.8)*.012;
+  camera.position.y=2.45+vib+(rocking>0?Math.sin(now*.025)*.035:0);
+  camera.rotation.z=rocking>0?Math.sin(now*.018)*.008:0;
+  if(rocking>0)rocking=Math.max(0,rocking-dt);
+  pantGroup.rotation.z=pant?Math.sin(now*.009)*.08:0;
+  train.position.z=Math.sin(now*.002)*.08;
+  // dashboard screen glow subtly pulses
+  renderer.render(scene,camera);
+  updateUI();
+}
+requestAnimationFrame(animate);
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+</script>
+</body>
+</html>
